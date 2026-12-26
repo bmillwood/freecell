@@ -26,7 +26,7 @@ stdenv.mkDerivation {
   '';
   doCheck = true;
   checkPhase = ''
-    elm make --output=test/check.js test/Check.elm
+    elm make --output=check.js test/Check.elm
     node test/run.js
   '';
 }

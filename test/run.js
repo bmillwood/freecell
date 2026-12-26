@@ -1,4 +1,4 @@
-const { Elm } = require('./check.js');
+const { Elm } = require('../check.js');
 
 Elm.Check.init().ports.report.subscribe(function (checks) {
     const failures = checks.filter((check) => !check.ok);

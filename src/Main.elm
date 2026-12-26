@@ -7,6 +7,7 @@ import Html.Attributes as Attributes
 import Html.Events as Events
 
 import Drag
+import HtmlId
 import Model exposing (Model, Msg, Card, Suit(..))
 
 nbsp : String
@@ -45,7 +46,6 @@ view model =
       Maybe.map (\firstUnsolved -> seed < firstUnsolved) model.firstUnsolved
       |> Maybe.withDefault False
     { foundations, freeCells, cascades } = table
-    locations src = (src, Model.ofFrom src, Model.dropLocation src)
     targetAttrs loc =
       [ if Drag.over model.drag == Just loc
         then [ Attributes.class "hovered" ]
@@ -95,8 +95,9 @@ view model =
         [ Html.text nbsp ]
     viewFreeCell i fc =
       let
-        (src, loc, dst) = locations (Model.FromFreeCell i)
-        idAttr = Attributes.id (Model.idForLocation loc)
+        src = Model.FromFreeCell i
+        idAttr = HtmlId.id (HtmlId.FreeCell i)
+        dst = Model.dropLocation src
         emptyTarget =
           case Drag.held model.drag of
             Nothing -> []
@@ -152,15 +153,15 @@ view model =
       in
       Html.div
         (Attributes.class "cascade"
-          :: Attributes.id (Model.idForLocation (Model.ofDrop dropLoc))
+          :: HtmlId.id (Model.dropId dropLoc)
           :: targetAttrs dropLoc)
         (List.reverse cascadeOrSlot)
     checkbox id isChecked onCheck text =
       Html.label
-        [ Attributes.for id ]
+        [ HtmlId.for id ]
         [ Html.input
             [ Attributes.type_ "checkbox"
-            , Attributes.id id
+            , HtmlId.id id
             , Attributes.checked isChecked
             , Events.onCheck onCheck
             ]
@@ -173,7 +174,7 @@ view model =
       [ let
           attrs =
             [ Attributes.class "foundations"
-            , Attributes.id (Model.idForLocation (Model.Foundation Nothing))
+            , HtmlId.id (HtmlId.Foundation Nothing)
             ] ++ targetAttrs Model.ToFoundation
         in
         Html.div attrs
@@ -219,10 +220,10 @@ view model =
       , Html.form
           [ Events.onSubmit [Model.RequestNewGame] ]
           [ Html.label
-              [ Attributes.for "seed" ]
+              [ HtmlId.for HtmlId.SetSeed ]
               [ Html.text "game:" ]
           , Html.input
-              [ Attributes.id "seed"
+              [ HtmlId.id HtmlId.SetSeed
               , Attributes.type_ "text"
               , Attributes.attribute "inputmode" "numeric"
               , Attributes.value model.seedInput
@@ -236,14 +237,14 @@ view model =
           , Html.ul []
               [ Html.li []
                   [ checkbox
-                      "highlightSeq"
+                      HtmlId.SetHighlightSeq
                       model.highlightSeq
                       (List.singleton << Model.SetHighlightSeq)
                       "sequences"
                   ]
               , Html.li []
                   [ checkbox
-                      "highlightFoundation"
+                      HtmlId.SetHighlightFoundation
                       model.highlightFoundation
                       (List.singleton << Model.SetHighlightFoundation)
                       "next foundation"
@@ -253,7 +254,7 @@ view model =
           , Html.ul []
               [ Html.li []
                   [ checkbox
-                      "automoveFoundation"
+                      HtmlId.SetAutomoveFoundation
                       model.autoMove.lowFoundation
                       (List.singleton << Model.SetAutoMoveFoundation)
                       "low foundation"

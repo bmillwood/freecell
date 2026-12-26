@@ -7,13 +7,12 @@ module Drag exposing
   , sourceAttributes, targetAttributes
   )
 
-import Browser.Dom
 import Html exposing (Html)
 import Html.Attributes as Attributes
 import Html.Events as Events
 import Json.Decode
 import Maybe
-import Task
+import Task exposing (Task)
 
 type alias HeldOver source target =
   Maybe
@@ -22,6 +21,8 @@ type alias HeldOver source target =
     }
 
 type alias Touch = { pageX : Float, pageY : Float }
+
+type alias BoxLocation = { x : Float, y : Float, width: Float, height: Float }
 
 type alias TouchConfig target = { getTarget : Touch -> Maybe target }
 
@@ -48,14 +49,14 @@ type Msg source target
   | Drop (Maybe target)
   | SetTouchConfig (Maybe (TouchConfig target))
 
-setTouchConfig : { allTargetIds : List (String, target) } -> Cmd (Msg source target)
-setTouchConfig { allTargetIds } =
+setTouchConfig : { allTargets : List target, locateTarget : target -> Task error BoxLocation } -> Cmd (Msg source target)
+setTouchConfig { allTargets, locateTarget } =
   let
     tryTask t = Task.map Just t |> Task.onError (\_ -> Task.succeed Nothing)
     add target maybeElt acc =
       case maybeElt of
         Nothing -> acc
-        Just elt -> (elt.element, target) :: acc
+        Just elt -> (elt, target) :: acc
     getTarget targets touch =
       case targets of
         [] -> Nothing
@@ -66,9 +67,9 @@ setTouchConfig { allTargetIds } =
           else getTarget rest touch
   in
   List.foldl
-    (\(id, tg) accT -> Task.map2 (add tg) (tryTask (Browser.Dom.getElement id)) accT)
+    (\tg accT -> Task.map2 (add tg) (tryTask (locateTarget tg)) accT)
     (Task.succeed [])
-    allTargetIds
+    allTargets
   |> Task.perform (\xs -> SetTouchConfig (Just { getTarget = getTarget xs }))
 
 decodeTouch : Json.Decode.Decoder Touch

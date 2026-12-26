@@ -7,6 +7,7 @@ import Random
 import Task
 
 import Drag
+import HtmlId
 
 type Suit
   = Spades
@@ -471,34 +472,6 @@ tryMove src dst table =
             else Nothing
           (Nothing, Just _) -> Nothing
 
-type Location
-  = Foundation (Maybe Int)
-  | FreeCell Int
-  | Cascade Int (Maybe Int)
-
-ofFrom : FromLocation -> Location
-ofFrom from =
-  case from of
-    FromFoundation i -> Foundation (Just i)
-    FromFreeCell i -> FreeCell i
-    FromCascade i c -> Cascade i (Just c)
-
-ofDrop : DropLocation -> Location
-ofDrop drop =
-  case drop of
-    ToFoundation -> Foundation Nothing
-    ToFreeCell i -> FreeCell i
-    ToCascade i -> Cascade i Nothing
-
-idForLocation : Location -> String
-idForLocation loc =
-  case loc of
-    Foundation Nothing -> "fo"
-    Foundation (Just i) -> "fo" ++ String.fromInt i
-    FreeCell i -> "fc" ++ String.fromInt i
-    Cascade i Nothing -> "c" ++ String.fromInt i
-    Cascade i (Just c) -> "c" ++ String.fromInt i ++ "-" ++ String.fromInt c
-
 allDropLocations : Table -> List DropLocation
 allDropLocations table =
   [ [ ToFoundation ]
@@ -506,13 +479,19 @@ allDropLocations table =
   , List.indexedMap (\i _ -> ToCascade i) (Array.toList table.cascades)
   ] |> List.concat
 
+dropId : DropLocation -> HtmlId.HtmlId
+dropId drop =
+  case drop of
+    ToFoundation -> HtmlId.Foundation Nothing
+    ToFreeCell i -> HtmlId.FreeCell i
+    ToCascade i -> HtmlId.Cascade i Nothing
+
 setTouchConfig : Table -> Cmd Msg
 setTouchConfig table =
-  let
-    allTargetIds =
-      List.map (\l -> (idForLocation (ofDrop l), l)) (allDropLocations table)
-  in
-  Drag.setTouchConfig { allTargetIds = allTargetIds }
+  Drag.setTouchConfig
+    { allTargets = allDropLocations table
+    , locateTarget = Task.map .element << HtmlId.getElement << dropId
+    }
   |> Cmd.map (List.singleton << Drag)
 
 updateOne : OneMsg -> Model -> (Model, Cmd Msg)

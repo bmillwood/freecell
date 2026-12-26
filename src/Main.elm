@@ -52,15 +52,6 @@ view model =
         else []
       , embedDragAttrs (Drag.targetAttributes loc)
       ] |> List.concat
-    cardAttrs = [ Attributes.class "card" ]
-    highlightFoundation card =
-      if model.highlightFoundation
-      then
-        let acceptsMe t = t.suit == card.suit && t.rank == card.rank - 1 in
-        if Array.isEmpty (Array.filter acceptsMe table.foundations)
-        then []
-        else [ Attributes.class "canFoundation" ]
-      else []
     sourceAttrs src =
       let
         thisIsHeld =
@@ -80,45 +71,75 @@ view model =
       , embedDragAttrs (Drag.sourceAttributes src model.drag)
       , if thisIsHeld then [ Attributes.class "ghost" ] else []
       ] |> List.concat
-    cardContents c = [ Html.text (rankText c.rank), viewSuit c.suit ]
-    viewFoundation i c =
+    viewCard { id, source, target, highlightFoundation, attrs, card } =
       let
-        attrs =
-          [ cardAttrs
-          , if c.rank > 0 then sourceAttrs (Model.FromFoundation i) else []
-          ] |> List.concat
+        applyHighlight =
+          if model.highlightFoundation && highlightFoundation
+          then
+            case card of
+              Nothing -> []
+              Just c ->
+                let
+                  acceptsMe t = t.suit == c.suit && t.rank == c.rank - 1
+                in
+                if Array.isEmpty (Array.filter acceptsMe table.foundations)
+                then []
+                else [ Attributes.class "canFoundation" ]
+          else []
+        contents =
+          case card of
+            Nothing ->
+              [ Html.text nbsp ]
+            Just { rank, suit } ->
+              [ Html.text (rankText rank), viewSuit suit ]
+        ids = Maybe.map (List.singleton << HtmlId.id) id |> Maybe.withDefault []
+        sAttrs = Maybe.map sourceAttrs source |> Maybe.withDefault []
+        tAttrs = Maybe.map targetAttrs target |> Maybe.withDefault []
       in
-      Html.span attrs (cardContents c)
-    emptyCard extraAttrs =
       Html.span
-        (cardAttrs ++ extraAttrs)
-        [ Html.text nbsp ]
+        (Attributes.class "card" :: ids ++ sAttrs ++ tAttrs ++ applyHighlight ++ attrs)
+        contents
+    defaultCard =
+      { id = Nothing
+      , source = Nothing
+      , target = Nothing
+      , highlightFoundation = True
+      , attrs = []
+      , card = Nothing
+      }
+    viewFoundation i c =
+      -- each stack is not a target, because the whole foundation area is
+      viewCard
+        { defaultCard
+        | source = if c.rank > 0 then Just (Model.FromFoundation i) else Nothing
+        , highlightFoundation = False
+        , card = Just c
+        }
     viewFreeCell i fc =
       let
-        src = Model.FromFreeCell i
-        idAttr = HtmlId.id (HtmlId.FreeCell i)
-        dst = Model.dropLocation src
-        emptyTarget =
+        isTarget =
           case Drag.held model.drag of
-            Nothing -> []
-            Just (Model.FromCascade _ count) ->
-              if count == 1 then targetAttrs dst else []
-            Just _ -> targetAttrs dst
+            Nothing -> False
+            Just (Model.FromCascade _ count) -> count == 1
+            Just _ -> True
       in
-      case fc of
-        Nothing -> emptyCard (idAttr :: emptyTarget)
-        Just c ->
-          Html.span
-            (idAttr :: cardAttrs ++ highlightFoundation c ++ sourceAttrs src)
-            (cardContents c)
+      viewCard
+        { defaultCard
+        | id = Just (HtmlId.FreeCell i)
+        , source = Maybe.map (always (Model.FromFreeCell i)) fc
+        , target = if isTarget then Just (Model.ToFreeCell i) else Nothing
+        , card = fc
+        }
     cardsFromSource =
       case Drag.held model.drag of
         Nothing -> []
         Just held -> Model.cardsFromSource table held
     ghostCard c =
-      Html.span
-        (cardAttrs ++ [ Attributes.class "ghost" ])
-        (cardContents c)
+      viewCard
+        { defaultCard
+        | attrs = [ Attributes.class "ghost" ]
+        , card = Just c
+        }
     viewCascade i cascade =
       let
         dropLoc = Model.ToCascade i
@@ -135,20 +156,15 @@ view model =
               else []
             _ -> []
         cascadeCard j c =
-          let
-            attrs =
-              [ cardAttrs
-              , highlightFoundation c
-              , if j < moveable
-                then sourceAttrs (Model.FromCascade i (j + 1))
-                else []
-              ] |> List.concat
-          in
-          Html.span attrs (cardContents c)
+          viewCard
+            { defaultCard
+            | source = if j < moveable then Just (Model.FromCascade i (j + 1)) else Nothing
+            , card = Just c
+            }
         cascadeWithGhosts = ghostCards ++ List.indexedMap cascadeCard cascade
         cascadeOrSlot =
           if List.isEmpty cascadeWithGhosts
-          then [ emptyCard [] ]
+          then [ viewCard defaultCard ]
           else cascadeWithGhosts
       in
       Html.div

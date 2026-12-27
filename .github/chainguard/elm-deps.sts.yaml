@@ -1,6 +1,0 @@
-issuer: https://token.actions.githubusercontent.com
-subject_pattern: "repo:bmillwood/freecell:ref:refs/heads/renovate/.*"
-
-app: renovate
-permissions:
-  contents: write

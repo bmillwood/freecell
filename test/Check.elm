@@ -53,11 +53,11 @@ runOfThree =
       |> Array.set 1 [ card Model.Diamonds 7 ]
   }
 
-toCascade1 : Model.Grab -> Model.Table -> Maybe (List Model.Table)
+toCascade1 : Model.Grab -> Model.Table -> List Model.Table
 toCascade1 from = Model.performMove from (Model.ToCascade 1)
 
-endsAt : Maybe (List Model.Table) -> Maybe Model.Table
-endsAt = Maybe.andThen (List.foldl (\table _ -> Just table) Nothing)
+endsAt : List Model.Table -> Maybe Model.Table
+endsAt = List.foldl (\table _ -> Just table) Nothing
 
 cascade : Int -> Model.Table -> List Model.Card
 cascade i table = Array.get i table.cascades |> Maybe.withDefault []
@@ -244,7 +244,7 @@ checks =
         in
         Model.planMove (Model.FromCascade 0 2) (Model.ToCascade 1) notARun
           /= Nothing
-          && toCascade1 (Model.FromCascade 0 2) notARun == Nothing
+          && toCascade1 (Model.FromCascade 0 2) notARun == []
     }
   -- cards go to the foundations one at a time, so unlike a run moving between
   -- cascades this needs no free cells at all
@@ -316,7 +316,7 @@ checks =
   , { name = "and there's nothing to take off an empty one"
     , ok =
         Model.performMove (Model.FromFoundation 2) (Model.ToFreeCell 0) emptyTable
-          == Nothing
+          == []
     }
   , { name = "undo crosses into the game you left, and says so in the box"
     , ok =

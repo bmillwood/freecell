@@ -288,38 +288,34 @@ appendTable updated history =
 -- One thing the player did, which may be several positions: each is kept, so
 -- undo takes the cards back one at a time. Making undo treat the run as one
 -- move would be a matter of appending it as one rather than folding it in.
-updateTables : (Table -> Maybe (List Table)) -> Model -> Maybe (Model, Cmd Msg)
-updateTables f model =
+updateTable : (Table -> List Table) -> Model -> (Model, Cmd Msg)
+updateTable f model =
   model.history
   |> Maybe.andThen (\history ->
-      let
-        current = history.current
-      in
-      f current.now
-      |> Maybe.andThen (\tables ->
-          case tables of
-            [] -> Nothing
-            _ ->
-              let
-                moved = List.foldl appendTable history tables
-                ended = moved.current.now
-                -- Beating a game we've already beaten, or one beyond the first
-                -- we haven't, tells us nothing we aren't already remembering.
-                (progressed, saveProgress) =
-                  if isWon ended && model.firstUnsolved == Just current.seed
-                  then setFirstUnsolved (current.seed + 1) model
-                  else (model, Cmd.none)
-              in
-              Just
-                ( { progressed | history = Just moved }
-                , Cmd.batch
-                    [ setTouchConfig ended
-                    , autoMove model ended
-                    , saveProgress
-                    ]
-                )
-        )
+      case f history.current.now of
+        [] -> Nothing
+        tables ->
+          let
+            moved = List.foldl appendTable history tables
+            ended = moved.current.now
+            thisSeed = history.current.seed
+            -- Beating a game we've already beaten, or one beyond the first
+            -- we haven't, tells us nothing we aren't already remembering.
+            (progressed, saveProgress) =
+              if isWon ended && model.firstUnsolved == Just thisSeed
+              then setFirstUnsolved (thisSeed + 1) model
+              else (model, Cmd.none)
+          in
+          Just
+            ( { progressed | history = Just moved }
+            , Cmd.batch
+                [ setTouchConfig ended
+                , autoMove model ended
+                , saveProgress
+                ]
+            )
     )
+  |> Maybe.withDefault (model, Cmd.none)
 
 allSources : Table -> List (Grab, Card)
 allSources table =
@@ -435,7 +431,6 @@ emptyFreeCells table =
   Array.toIndexedList table.freeCells
   |> List.filterMap (\(i, card) -> if card == Nothing then Just i else Nothing)
 
--- the grab a step makes: whatever the player took hold of, one card of it
 oneOf : Grab -> Single
 oneOf from =
   case from of
@@ -443,8 +438,6 @@ oneOf from =
     FromFreeCell i -> FromFreeCell i
     FromCascade i _ -> FromCascade i One
 
--- One card going from somewhere to somewhere: the only kind of move that
--- really happens.
 type alias Step =
   { from : Single
   , to : DropLocation
@@ -508,10 +501,11 @@ runPlan steps table =
           runPlan rest stepped |> Maybe.map ((::) stepped)
         )
 
--- everything a move the player asked for passes through
-performMove : Grab -> DropLocation -> Table -> Maybe (List Table)
+performMove : Grab -> DropLocation -> Table -> List Table
 performMove from to table =
-  planMove from to table |> Maybe.andThen (\steps -> runPlan steps table)
+  planMove from to table
+  |> Maybe.andThen (\steps -> runPlan steps table)
+  |> Maybe.withDefault []
 
 tryMove : Single -> DropLocation -> Table -> Maybe Table
 tryMove src dst table =
@@ -624,9 +618,7 @@ updateOne msg model =
             Task.perform identity (Task.succeed [TryMove held target])
           _ -> Cmd.none
       )
-    TryMove from to ->
-      updateTables (performMove from to) model
-      |> Maybe.withDefault (model, Cmd.none)
+    TryMove from to -> updateTable (performMove from to) model
     SetHighlightSeq to -> ({ model | highlightSeq = to }, Cmd.none)
     SetHighlightFoundation to -> ({ model | highlightFoundation = to }, Cmd.none)
     SetAutoMoveFoundation to -> ({ model | autoMove = { lowFoundation = to } }, Cmd.none)

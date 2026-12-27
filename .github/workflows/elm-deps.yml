@@ -3,7 +3,7 @@ on:
   push:
     branches:
       - 'renovate/**'
-    # The commit this workflow pushes doesn't touch elm.json, so it doesn't
+    # The commit this workflow pushes never includes elm.json, so it doesn't
     # trigger another run.
     paths:
       - elm.json
@@ -57,9 +57,12 @@ jobs:
       # so commit under the same identity it used.
       - if: github.event_name == 'push'
         run: |
-          if ! git diff --quiet; then
+          # Named explicitly so that we can't push a change to elm.json, which
+          # would trigger this workflow again.
+          generated=(elm-srcs.nix registry.dat)
+          if ! git diff --quiet -- "${generated[@]}"; then
             git config user.name "$(git log -1 --format=%an)"
             git config user.email "$(git log -1 --format=%ae)"
-            git commit -am "$GITHUB_WORKFLOW"
+            git commit -m "$GITHUB_WORKFLOW" -- "${generated[@]}"
             git push
           fi

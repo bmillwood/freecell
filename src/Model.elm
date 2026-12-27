@@ -92,17 +92,23 @@ initialSequenceLength cards =
       then 1 + initialSequenceLength (c2 :: rest)
       else 1
 
-type FromLocation
+type FromLocation count
   = FromFoundation Int
   | FromFreeCell Int
-  | FromCascade Int Int
+  | FromCascade Int count
+
+type One = One
+
+type alias Grab = FromLocation Int
+
+type alias Single = FromLocation One
 
 type DropLocation
   = ToFoundation
   | ToFreeCell Int
   | ToCascade Int
 
-dropLocation : FromLocation -> DropLocation
+dropLocation : FromLocation count -> DropLocation
 dropLocation src =
   case src of
     FromFoundation _ -> ToFoundation
@@ -134,7 +140,7 @@ type alias Model =
   -- Nothing until we've dealt a game, which so far means only while we're
   -- asking the player where they'd got to
   , history : Maybe History
-  , drag : Drag.Model FromLocation DropLocation
+  , drag : Drag.Model Grab DropLocation
   , highlightSeq : Bool
   , highlightFoundation : Bool
   , autoMove : AutoMove
@@ -169,22 +175,21 @@ setFirstUnsolved firstUnsolved model =
 tableOfDeck : List Card -> Table
 tableOfDeck cards = { emptyTable | cascades = cascadesOfDeck 8 cards }
 
-type alias DragMsg = Drag.Msg FromLocation DropLocation
+type alias DragMsg = Drag.Msg Grab DropLocation
 
-cardsFromSource : Table -> FromLocation -> List Card
-cardsFromSource table loc =
-  case loc of
-    FromFoundation i ->
-      case Array.get i table.foundations of
-        Nothing -> []
-        Just card ->
-          if card.rank == 0
-          then []
-          else [card]
-    FromFreeCell i ->
-      case Array.get i table.freeCells |> Maybe.andThen identity of
-        Nothing -> []
-        Just card -> [card]
+-- Everywhere but a cascade holds one card at most, so those cases are asking
+-- cardFromSource the same question a step does.
+cardsFromSource : Table -> Grab -> List Card
+cardsFromSource table grab =
+  let
+    justTheOne src =
+      cardFromSource table src
+      |> Maybe.map List.singleton
+      |> Maybe.withDefault []
+  in
+  case grab of
+    FromFoundation i -> justTheOne (FromFoundation i)
+    FromFreeCell i -> justTheOne (FromFreeCell i)
     FromCascade i count ->
       case Array.get i table.cascades of
         Nothing -> []
@@ -196,7 +201,7 @@ type OneMsg
   | NewGameSeed Int
   | AppendTable Table
   | Drag DragMsg
-  | TryMove FromLocation DropLocation
+  | TryMove Grab DropLocation
   | SetHighlightSeq Bool
   | SetHighlightFoundation Bool
   | SetAutoMoveFoundation Bool
@@ -280,34 +285,39 @@ appendTable updated history =
   | current = { current | now = updated, past = current.now :: current.past }
   }
 
-updateTable : (Table -> Maybe Table) -> Model -> Maybe (Model, Cmd Msg)
+-- One thing the player did, which may be several positions: each is kept, so
+-- undo takes the cards back one at a time. Making undo treat the run as one
+-- move would be a matter of appending it as one rather than folding it in.
+updateTable : (Table -> List Table) -> Model -> (Model, Cmd Msg)
 updateTable f model =
   model.history
   |> Maybe.andThen (\history ->
-      let
-        current = history.current
-      in
-      f current.now
-      |> Maybe.map (\newTable ->
+      case f history.current.now of
+        [] -> Nothing
+        tables ->
           let
-            -- Beating a game we've already beaten, or one beyond the first we
-            -- haven't, tells us nothing we aren't already remembering.
+            moved = List.foldl appendTable history tables
+            ended = moved.current.now
+            thisSeed = history.current.seed
+            -- Beating a game we've already beaten, or one beyond the first
+            -- we haven't, tells us nothing we aren't already remembering.
             (progressed, saveProgress) =
-              if isWon newTable && model.firstUnsolved == Just current.seed
-              then setFirstUnsolved (current.seed + 1) model
+              if isWon ended && model.firstUnsolved == Just thisSeed
+              then setFirstUnsolved (thisSeed + 1) model
               else (model, Cmd.none)
           in
-          ( { progressed | history = Just (appendTable newTable history) }
-          , Cmd.batch
-              [ setTouchConfig newTable
-              , autoMove model newTable
-              , saveProgress
-              ]
-          )
-        )
+          Just
+            ( { progressed | history = Just moved }
+            , Cmd.batch
+                [ setTouchConfig ended
+                , autoMove model ended
+                , saveProgress
+                ]
+            )
     )
+  |> Maybe.withDefault (model, Cmd.none)
 
-allSources : Table -> List (FromLocation, Card)
+allSources : Table -> List (Grab, Card)
 allSources table =
   [ Array.toList table.foundations
     |> List.indexedMap
@@ -389,7 +399,17 @@ init flags =
       , Cmd.none
       )
 
-removeFromSource : FromLocation -> Table -> Table
+-- the one card a step picks up
+cardFromSource : Table -> Single -> Maybe Card
+cardFromSource table src =
+  case src of
+    FromFoundation i ->
+      Array.get i table.foundations
+      |> Maybe.andThen (\card -> if card.rank == 0 then Nothing else Just card)
+    FromFreeCell i -> Array.get i table.freeCells |> Maybe.andThen identity
+    FromCascade i One -> Array.get i table.cascades |> Maybe.andThen List.head
+
+removeFromSource : Single -> Table -> Table
 removeFromSource src table =
   case src of
     FromFoundation i ->
@@ -400,77 +420,133 @@ removeFromSource src table =
           | foundations = Array.set i { f | rank = f.rank - 1 } table.foundations
           }
     FromFreeCell i -> { table | freeCells = Array.set i Nothing table.freeCells }
-    FromCascade i count ->
+    FromCascade i One ->
       case Array.get i table.cascades of
         Nothing -> table
         Just cards ->
-          { table | cascades = Array.set i (List.drop count cards) table.cascades }
+          { table | cascades = Array.set i (List.drop 1 cards) table.cascades }
 
--- should count empty cascades too
-numEmptyFreeCells : Table -> Int
-numEmptyFreeCells table =
-  let
-    f fc acc =
-      case fc of
-        Just _ -> acc
-        Nothing -> acc + 1
-  in
-  Array.foldl f 0 table.freeCells
+emptyFreeCells : Table -> List Int
+emptyFreeCells table =
+  Array.toIndexedList table.freeCells
+  |> List.filterMap (\(i, card) -> if card == Nothing then Just i else Nothing)
 
-tryMove : FromLocation -> DropLocation -> Table -> Maybe Table
-tryMove src dst table =
+oneOf : Grab -> Single
+oneOf from =
+  case from of
+    FromFoundation i -> FromFoundation i
+    FromFreeCell i -> FromFreeCell i
+    FromCascade i _ -> FromCascade i One
+
+type alias Step =
+  { from : Single
+  , to : DropLocation
+  }
+
+-- What the player asks for isn't always a single move. Moving a run of cards
+-- to another cascade means sending all but the last out to the free cells and
+-- fetching them back, and dropping a run on the foundations means playing the
+-- cards one at a time. Working out those steps rather than lifting the run in
+-- one go is what makes the free cells' part in it something we can show, check
+-- and take back.
+--
+-- Just means we found a way to break the move up, not that the way works:
+-- whether each step of it is legal is runPlan's business.
+--
+-- Empty cascades could hold cards on the way too, which would make longer runs
+-- moveable than this manages.
+planMove : Grab -> DropLocation -> Table -> Maybe (List Step)
+planMove from to table =
   let
-    moveCards = cardsFromSource table src
-    topCard = List.foldl (always << Just) Nothing moveCards
+    cards = cardsFromSource table from
+    -- moving a run of n cards needs somewhere to put n - 1 of them
+    viaFreeCells i =
+      let
+        cells = emptyFreeCells table |> List.take (List.length cards - 1)
+      in
+      if List.length cells < List.length cards - 1
+      then Nothing
+      else
+        let
+          stash cell = { from = FromCascade i One, to = ToFreeCell cell }
+          fetch cell = { from = FromFreeCell cell, to = to }
+          moveTheLast = { from = FromCascade i One, to = to }
+        in
+        Just
+          (List.map stash cells
+            ++ moveTheLast
+            :: List.map fetch (List.reverse cells)
+          )
   in
-  if dropLocation src == dst || List.length moveCards > numEmptyFreeCells table + 1
+  if dropLocation from == to
   then Nothing
   else
-    case dst of
-      ToFoundation ->
-        let
-          tryFoundation i card maybeUpdated =
-            case Array.get i table.foundations of
-              Nothing -> Nothing
-              Just f ->
-                if card.suit == f.suit && card.rank == f.rank + 1
-                then
-                  Maybe.withDefault table maybeUpdated
-                  |> (\t -> { t | foundations = Array.set i card t.foundations })
-                  |> Just
-                else tryFoundation (i + 1) card maybeUpdated
-        in
-        -- I'm not certain this tries the cards in the "right" order, but
-        -- it shouldn't matter since adjacent cards of the same suit can't
-        -- be part of a moveable stack.
-        List.foldl (tryFoundation 0) Nothing moveCards
-        |> Maybe.map (removeFromSource src)
-      ToFreeCell i ->
-        case (Array.get i table.freeCells, moveCards) of
-          (Just Nothing, [card]) ->
-            { table
-            | freeCells = Array.set i (Just card) table.freeCells
-            } |> removeFromSource src
-              |> Just
-          _ -> Nothing
-      ToCascade i ->
-        case (Array.get i table.cascades, topCard) of
-          (_, Nothing) -> Nothing
-          (Just cascade, Just srcLink) ->
-            let
-              compatible =
-                case List.head cascade of
-                  Nothing -> True
-                  Just dstLink -> sequenceCompatible srcLink dstLink
-            in
-            if compatible
-            then
-              { table
-              | cascades = Array.set i (moveCards ++ cascade) table.cascades
-              } |> removeFromSource src
-                |> Just
-            else Nothing
-          (Nothing, Just _) -> Nothing
+    case (cards, from, to) of
+      ([], _, _) -> Nothing
+      ([_], _, _) -> Just [{ from = oneOf from, to = to }]
+      (_, FromCascade i _, ToCascade _) -> viaFreeCells i
+      (_, FromCascade i _, ToFoundation) ->
+        Just (List.map (always { from = FromCascade i One, to = to }) cards)
+      _ -> Nothing
+
+-- The positions the table passes through, in order, or nothing if a step turns
+-- out to be illegal after all: a plan is a proposal, not a promise.
+runPlan : List Step -> Table -> Maybe (List Table)
+runPlan steps table =
+  case steps of
+    [] -> Just []
+    step :: rest ->
+      tryMove step.from step.to table
+      |> Maybe.andThen (\stepped ->
+          runPlan rest stepped |> Maybe.map ((::) stepped)
+        )
+
+performMove : Grab -> DropLocation -> Table -> List Table
+performMove from to table =
+  planMove from to table
+  |> Maybe.andThen (\steps -> runPlan steps table)
+  |> Maybe.withDefault []
+
+tryMove : Single -> DropLocation -> Table -> Maybe Table
+tryMove src dst table =
+  if dropLocation src == dst
+  then Nothing
+  else
+    cardFromSource table src
+    |> Maybe.andThen (\card ->
+        case dst of
+          ToFoundation ->
+            Array.toIndexedList table.foundations
+            |> List.filter
+                (\(_, f) -> card.suit == f.suit && card.rank == f.rank + 1)
+            |> List.head
+            |> Maybe.map
+                (\(i, _) ->
+                  { table | foundations = Array.set i card table.foundations }
+                )
+          ToFreeCell i ->
+            case Array.get i table.freeCells of
+              Just Nothing ->
+                Just
+                  { table | freeCells = Array.set i (Just card) table.freeCells }
+              _ -> Nothing
+          ToCascade i ->
+            Array.get i table.cascades
+            |> Maybe.andThen
+                (\cascade ->
+                  if
+                    List.head cascade
+                    |> Maybe.map (sequenceCompatible card)
+                    |> Maybe.withDefault True
+                  then
+                    Just
+                      { table
+                      | cascades = Array.set i (card :: cascade) table.cascades
+                      }
+                  else Nothing
+                )
+      )
+    |> Maybe.map (removeFromSource src)
 
 allDropLocations : Table -> List DropLocation
 allDropLocations table =
@@ -542,9 +618,7 @@ updateOne msg model =
             Task.perform identity (Task.succeed [TryMove held target])
           _ -> Cmd.none
       )
-    TryMove from to ->
-      updateTable (tryMove from to) model
-      |> Maybe.withDefault (model, Cmd.none)
+    TryMove from to -> updateTable (performMove from to) model
     SetHighlightSeq to -> ({ model | highlightSeq = to }, Cmd.none)
     SetHighlightFoundation to -> ({ model | highlightFoundation = to }, Cmd.none)
     SetAutoMoveFoundation to -> ({ model | autoMove = { lowFoundation = to } }, Cmd.none)

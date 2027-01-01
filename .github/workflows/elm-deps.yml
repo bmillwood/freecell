@@ -14,4 +14,4 @@ jobs:
     permissions:
       contents: read
       id-token: write
-    uses: bmillwood/.github/.github/workflows/elm-deps.yml@main
+    uses: bmillwood/.github/.github/workflows/elm-deps.yml@40c34d85c618a909ff01581744b2206056069f58 # main
